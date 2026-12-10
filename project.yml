@@ -1,0 +1,54 @@
+# ============================================================================
+# Scriba — iOS 工程定义（XcodeGen 用）
+# ----------------------------------------------------------------------------
+# 生成工程：
+#     brew install xcodegen
+#     cd ios && xcodegen generate
+#
+# 注意 www 必须是 type: folder（蓝色文件夹引用）。
+#   这决定了它会被原样拷进 App 包、保留目录结构，Swift 才能用
+#   Bundle.main.url(forResource: "www") 找到它。配成 group 会被摊平到包根。
+# ============================================================================
+
+name: ScribaMobile
+
+options:
+  bundleIdPrefix: com.scriba
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ALWAYS_SEARCH_USER_PATHS: NO
+
+targets:
+  ScribaMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: ScribaMobile/ScribaApp.swift
+      - path: ScribaMobile/RootViewController.swift
+      - path: ScribaMobile/LocalHTTPServer.swift
+      - path: ScribaMobile/Assets.xcassets
+      - path: ScribaMobile/www
+        type: folder
+    settings:
+      base:
+        PRODUCT_NAME: Scriba
+        PRODUCT_BUNDLE_IDENTIFIER: com.scriba.novel
+        INFOPLIST_FILE: ScribaMobile/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        ENABLE_BITCODE: NO
