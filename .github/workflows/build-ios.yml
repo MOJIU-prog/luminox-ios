@@ -1,13 +1,13 @@
 # =============================================================================
 # 云端构建 iOS 未签名 ipa —— 不需要 Mac
 # -----------------------------------------------------------------------------
-# 产物去向（三条，随便哪条断了都还有别的）：
-#   1. Actions 页面 Artifacts → Scriba-unsigned-ipa
-#   2. dist 分支 → Scriba-unsigned.ipa（本机可直接 git 拉取，无需登录）
-#   3. dist 分支 → build.log（失败时也有，用于看真实报错）
+# 产物去向（三条，任意一条断了都还有别的）：
+#   1. dist 分支 → Scriba-unsigned.ipa（本机可直接 git 拉取，无需登录）
+#   2. Actions 页面 Artifacts → Scriba-unsigned-ipa
+#   3. dist 分支 → build.log / verify.log（失败时也有，用于看真实报错）
 #
-# 为什么是「未签名」：签名要你的开发者证书私钥 + 描述文件，云端签出来的包
-# 绑的是云端账号，装不进你的手机。所以正确分工是：云端编译，本地签名。
+# 为什么是「未签名」：签名需要你的开发者证书私钥 + 描述文件，云端签出来的包
+# 绑的是云端账号，装不进你的手机。正确分工是：云端编译，本地用 Sideloadly 签名。
 # =============================================================================
 
 name: Build iOS ipa
@@ -19,18 +19,18 @@ on:
     paths:
       - 'ScribaMobile/**'
       - 'ScribaMobile.xcodeproj/**'
+      - 'ci/**'
       - '.github/workflows/build-ios.yml'
 
-# 推 dist 分支需要写权限；默认是只读，必须显式声明
+# 推 dist 分支需要写权限；默认只读，必须显式声明
 permissions:
   contents: write
 
 jobs:
   build:
     name: Build unsigned ipa
-    # 实测：macos-14 在本账号下「从未分配到 runner」→ job 被立即 cancelled；
-    #       macos-15 和 macos-latest 都能正常拿到 runner。所以用 macos-latest。
-    #       排查记录见 _test/ios-ci-diagnose.txt
+    # 实测：macos-14 在本账号下「从未分配到 runner」→ job 立即 cancelled；
+    #       macos-15 / macos-latest 都能正常拿到 runner。
     runs-on: macos-latest
 
     steps:
@@ -42,79 +42,26 @@ jobs:
           echo "=== 运行器 ==="
           sw_vers
           uname -m
-          echo ""
           echo "=== Xcode ==="
           xcodebuild -version
-          echo ""
-          echo "=== 可用 SDK ==="
+          echo "=== 换行符检查（应为 LF，不应出现 CRLF）==="
+          file ci/verify.sh ScribaMobile/Info.plist
+          echo "=== 可用 iOS SDK ==="
           xcodebuild -showsdks | grep -i ios || true
-          echo ""
-          echo "=== 磁盘 ==="
-          df -h /
 
       - name: 校验工程结构
         run: |
-          set -e
-          echo "=== 必需文件 ==="
-          for f in \
-            "ScribaMobile.xcodeproj/project.pbxproj" \
-            "ScribaMobile.xcodeproj/xcshareddata/xcschemes/ScribaMobile.xcscheme" \
-            "ScribaMobile/Info.plist" \
-            "ScribaMobile/ScribaApp.swift" \
-            "ScribaMobile/RootViewController.swift" \
-            "ScribaMobile/LocalHTTPServer.swift" \
-            "ScribaMobile/Assets.xcassets/AppIcon.appiconset/Contents.json" \
-            "ScribaMobile/www/index.html"
-          do
-            if [ -f "$f" ]; then
-              echo "  OK $f"
-            else
-              echo "  FAIL 缺少 $f"
-              exit 1
-            fi
-          done
-
-          echo ""
-          echo "=== www 文件数 ==="
-          N=$(find ScribaMobile/www -type f | wc -l | tr -d ' ')
-          echo "  实际: $N"
-          [ "$N" -ge 1 ] || { echo "  www 不完整"; exit 1; }
-          echo "  index.html 大小: $(wc -c < ScribaMobile/www/index.html) 字节"
-
-          echo ""
-          echo "=== Info.plist 合法性 ==="
-          plutil -lint ScribaMobile/Info.plist
-
-          echo ""
-          echo "=== ATS 必须是「只放开本地网络」 ==="
-          if plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw ScribaMobile/Info.plist 2>/dev/null; then
-            echo "  FAIL 出现 NSAllowsArbitraryLoads"
-            exit 1
-          else
-            echo "  OK 没有 NSAllowsArbitraryLoads"
-          fi
-          LOCALNET=$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw ScribaMobile/Info.plist 2>/dev/null || echo "")
-          if [ "$LOCALNET" = "true" ]; then
-            echo "  OK NSAllowsLocalNetworking = true"
-          else
-            echo "  FAIL NSAllowsLocalNetworking 不是 true，页面会加载失败"
-            exit 1
-          fi
-
-          echo ""
-          echo "=== 图标不能有 alpha 通道 ==="
-          for f in ScribaMobile/Assets.xcassets/AppIcon.appiconset/*.png; do
-            HAS_ALPHA=$(sips -g hasAlpha "$f" 2>/dev/null | awk '/hasAlpha/{print $2}')
-            if [ "$HAS_ALPHA" = "yes" ]; then
-              echo "  FAIL $(basename $f) 有 alpha"
-              exit 1
-            fi
-          done
-          echo "  OK 图标无 alpha"
+          set -o pipefail
+          mkdir -p build
+          bash -x ci/verify.sh 2>&1 | tee build/verify.log
+          exit ${PIPESTATUS[0]}
 
       - name: 列出 Scheme
         run: |
-          xcodebuild -list -project ScribaMobile.xcodeproj
+          set -o pipefail
+          mkdir -p build
+          xcodebuild -list -project ScribaMobile.xcodeproj 2>&1 | tee build/scheme.log
+          exit ${PIPESTATUS[0]}
 
       - name: 构建（未签名）
         run: |
@@ -132,39 +79,35 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             DEVELOPMENT_TEAM="" \
             archive 2>&1 | tee build/build.log
+          exit ${PIPESTATUS[0]}
 
       - name: 检查产物
         run: |
-          set -e
-          APP="build/Scriba.xcarchive/Products/Applications/Scriba.app"
-          if [ ! -d "$APP" ]; then
-            echo "FAIL 找不到 $APP"
-            echo "--- 归档目录内容 ---"
-            find build/Scriba.xcarchive -maxdepth 3 2>/dev/null || true
-            exit 1
-          fi
-          echo "=== App 包内容 ==="
-          ls -la "$APP" | head -20
+          set -o pipefail
+          mkdir -p build
+          {
+            APP="build/Scriba.xcarchive/Products/Applications/Scriba.app"
+            echo "=== App 包 ==="
+            if [ ! -d "$APP" ]; then
+              echo "FAIL 找不到 $APP"
+              find build/Scriba.xcarchive -maxdepth 3 2>/dev/null || true
+              exit 1
+            fi
+            ls -la "$APP" | head -20
 
-          echo ""
-          echo "=== 验证 www 真的被打进 App 包 ==="
-          if [ ! -d "$APP/www" ]; then
-            echo "FAIL App 包里没有 www 目录"
-            exit 1
-          fi
-          WWW_N=$(find "$APP/www" -type f | wc -l | tr -d ' ')
-          echo "  www 文件数: $WWW_N"
-          [ -f "$APP/www/index.html" ] || { echo "  FAIL 缺 www/index.html"; exit 1; }
-          echo "  index.html: $(wc -c < "$APP/www/index.html") 字节"
+            echo "=== www 是否被打进包 ==="
+            if [ ! -d "$APP/www" ]; then echo "FAIL 包里没有 www"; exit 1; fi
+            echo "  www 文件数: $(find "$APP/www" -type f | wc -l | tr -d ' ')"
+            if [ ! -f "$APP/www/index.html" ]; then echo "FAIL 缺 index.html"; exit 1; fi
+            echo "  index.html: $(wc -c < "$APP/www/index.html") 字节"
 
-          echo ""
-          echo "=== 架构（必须是 arm64）==="
-          lipo -info "$APP/Scriba" || file "$APP/Scriba"
+            echo "=== 架构（应为 arm64）==="
+            lipo -info "$APP/Scriba" || file "$APP/Scriba"
 
-          echo ""
-          echo "=== 最低系统版本 ==="
-          plutil -extract MinimumOSVersion raw "$APP/Info.plist" 2>/dev/null || echo "  (读不到)"
-          plutil -extract CFBundleIdentifier raw "$APP/Info.plist" 2>/dev/null || true
+            echo "=== 版本信息 ==="
+            plutil -extract MinimumOSVersion raw "$APP/Info.plist" 2>/dev/null || true
+            plutil -extract CFBundleIdentifier raw "$APP/Info.plist" 2>/dev/null || true
+          } 2>&1 | tee build/inspect.log
 
       - name: 打包成 ipa
         if: success()
@@ -187,14 +130,14 @@ jobs:
           name: Scriba-unsigned-ipa
           path: |
             build/Scriba-unsigned.ipa
-            build/build.log
+            build/*.log
           retention-days: 30
           if-no-files-found: warn
 
       # ---------------------------------------------------------------------
-      # 关键一步：把 ipa / 日志推回 dist 分支
-      # 这样本机只要 git fetch origin dist 就能拿到文件，不必登录 GitHub。
-      # 用 if: always() —— 构建失败时也推，好让我看到真实的 xcodebuild 报错。
+      # 把 ipa / 全部日志推回 dist 分支
+      # 本机只要 git fetch origin dist 就能拿到，不必登录 GitHub。
+      # if: always() —— 失败时也推，这样能看到真实的 xcodebuild 报错。
       # ---------------------------------------------------------------------
       - name: 发布到 dist 分支
         if: always()
@@ -206,31 +149,36 @@ jobs:
           git clone --depth 1 "$REPO_URL" "$WORK" || (mkdir -p "$WORK" && cd "$WORK" && git init -q && git remote add origin "$REPO_URL")
           cd "$WORK"
           git checkout --orphan dist 2>/dev/null || git checkout -B dist
-          # 清空 index 里的原有文件，但不动 .git
           git rm -rf . >/dev/null 2>&1 || true
           find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} + 2>/dev/null || true
 
           GW="$GITHUB_WORKSPACE"
-          cp "$GW/build/build.log" . 2>/dev/null || echo "（没有 build.log）" > build.log
+
+          # 所有日志
+          for f in "$GW"/build/*.log; do
+            [ -f "$f" ] && cp "$f" .
+          done
 
           if [ -f "$GW/build/Scriba-unsigned.ipa" ]; then
             cp "$GW/build/Scriba-unsigned.ipa" .
             shasum -a 256 Scriba-unsigned.ipa > Scriba-unsigned.ipa.sha256
-            printf '构建成功\n运行号: %s\n提交: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > BUILD-STATUS.txt
+            {
+              echo "结果: 成功"
+              echo "运行号: $GITHUB_RUN_NUMBER"
+              echo "提交: $GITHUB_SHA"
+              echo "大小: $(wc -c < Scriba-unsigned.ipa) 字节"
+            } > BUILD-STATUS.txt
           else
-            printf '构建失败\n运行号: %s\n提交: %s\n看 build.log\n' "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" > BUILD-STATUS.txt
+            {
+              echo "结果: 失败"
+              echo "运行号: $GITHUB_RUN_NUMBER"
+              echo "提交: $GITHUB_SHA"
+              echo "查看: verify.log / scheme.log / build.log"
+            } > BUILD-STATUS.txt
           fi
 
           git add -A
           git add -f Scriba-unsigned.ipa 2>/dev/null || true
-          git -c user.name="ci-bot" -c user.email="ci@scriba.local" commit -m "ipa run #$GITHUB_RUN_NUMBER" || echo "无变化"
+          git -c user.name="ci-bot" -c user.email="ci@scriba.local" commit -m "run #$GITHUB_RUN_NUMBER" || echo "无变化"
           git push -f origin HEAD:dist
-          echo "已推送到 dist 分支"
-
-      - name: 构建失败时上传日志
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-failed
-          path: build/*.log
-          retention-days: 7
+          echo "已推送到 dist"

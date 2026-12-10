@@ -1,0 +1,23 @@
+# 强制所有文本文件用 LF —— Windows 上 git 默认会把 sh/yml 转成 CRLF，
+# 到 macOS 上会报 "$'\r': command not found"，是最常见的 CI 假故障。
+* text=auto eol=lf
+
+*.sh        text eol=lf
+*.swift     text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.plist     text eol=lf
+*.pbxproj   text eol=lf
+*.xcscheme  text eol=lf
+*.json      text eol=lf
+*.html      text eol=lf
+*.css       text eol=lf
+*.js        text eol=lf
+*.txt       text eol=lf
+*.md        text eol=lf
+
+# 二进制，不要做任何转换
+*.png   binary
+*.jpg   binary
+*.ipa   binary
+*.zip   binary
