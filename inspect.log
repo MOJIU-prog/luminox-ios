@@ -1,0 +1,19 @@
+=== App 包 ===
+total 464
+drwxr-xr-x  9 runner  staff     288 Dec 11 07:19 .
+drwxr-xr-x  3 runner  staff      96 Dec 11 07:18 ..
+-rw-r--r--  1 runner  staff    1593 Dec 11 07:18 AppIcon60x60@2x.png
+-rw-r--r--  1 runner  staff    1936 Dec 11 07:18 AppIcon76x76@2x~ipad.png
+-rw-r--r--  1 runner  staff   32664 Dec 11 07:19 Assets.car
+-rw-r--r--  1 runner  staff    1616 Dec 11 07:19 Info.plist
+-rw-r--r--  1 runner  staff       8 Dec 11 07:19 PkgInfo
+-rwxr-xr-x  1 runner  staff  185656 Dec 11 07:19 Scriba
+drwxr-xr-x  4 runner  staff     128 Dec 11 07:18 www
+=== www 是否被打进包 ===
+  www 文件数: 2
+  index.html:  4215212 字节
+=== 架构（应为 arm64）===
+Non-fat file: build/Scriba.xcarchive/Products/Applications/Scriba.app/Scriba is architecture: arm64
+=== 版本信息 ===
+15.0
+com.scriba.novel

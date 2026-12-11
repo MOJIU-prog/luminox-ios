@@ -1,0 +1,119 @@
++ set -uo pipefail
++ APP_DIR=ScribaMobile
++ PROJ=ScribaMobile.xcodeproj
++ fail=0
++ echo '=== 1. 必需文件 ==='
+=== 1. 必需文件 ===
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile.xcodeproj/project.pbxproj ']'
++ ok ScribaMobile.xcodeproj/project.pbxproj
++ echo '  OK   ScribaMobile.xcodeproj/project.pbxproj'
+  OK   ScribaMobile.xcodeproj/project.pbxproj
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile.xcodeproj/xcshareddata/xcschemes/ScribaMobile.xcscheme ']'
++ ok ScribaMobile.xcodeproj/xcshareddata/xcschemes/ScribaMobile.xcscheme
++ echo '  OK   ScribaMobile.xcodeproj/xcshareddata/xcschemes/ScribaMobile.xcscheme'
+  OK   ScribaMobile.xcodeproj/xcshareddata/xcschemes/ScribaMobile.xcscheme
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile/Info.plist ']'
++ ok ScribaMobile/Info.plist
++ echo '  OK   ScribaMobile/Info.plist'
+  OK   ScribaMobile/Info.plist
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile/ScribaApp.swift ']'
++ ok ScribaMobile/ScribaApp.swift
++ echo '  OK   ScribaMobile/ScribaApp.swift'
+  OK   ScribaMobile/ScribaApp.swift
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile/RootViewController.swift ']'
++ ok ScribaMobile/RootViewController.swift
++ echo '  OK   ScribaMobile/RootViewController.swift'
+  OK   ScribaMobile/RootViewController.swift
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile/LocalHTTPServer.swift ']'
++ ok ScribaMobile/LocalHTTPServer.swift
++ echo '  OK   ScribaMobile/LocalHTTPServer.swift'
+  OK   ScribaMobile/LocalHTTPServer.swift
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile/Assets.xcassets/AppIcon.appiconset/Contents.json ']'
++ ok ScribaMobile/Assets.xcassets/AppIcon.appiconset/Contents.json
++ echo '  OK   ScribaMobile/Assets.xcassets/AppIcon.appiconset/Contents.json'
+  OK   ScribaMobile/Assets.xcassets/AppIcon.appiconset/Contents.json
++ for f in '"$PROJ/project.pbxproj"' '"$PROJ/xcshareddata/xcschemes/ScribaMobile.xcscheme"' '"$APP_DIR/Info.plist"' '"$APP_DIR/ScribaApp.swift"' '"$APP_DIR/RootViewController.swift"' '"$APP_DIR/LocalHTTPServer.swift"' '"$APP_DIR/Assets.xcassets/AppIcon.appiconset/Contents.json"' '"$APP_DIR/www/index.html"'
++ '[' -f ScribaMobile/www/index.html ']'
++ ok ScribaMobile/www/index.html
++ echo '  OK   ScribaMobile/www/index.html'
+  OK   ScribaMobile/www/index.html
++ echo ''
+
++ echo '=== 2. www 资源 ==='
+=== 2. www 资源 ===
+++ find ScribaMobile/www -type f
+++ wc -l
+++ tr -d ' '
++ N=2
++ echo '  文件数：2'
+  文件数：2
++ '[' 2 -ge 1 ']'
++ ok 'www 非空'
++ echo '  OK   www 非空'
+  OK   www 非空
+++ wc -c
+++ tr -d ' '
++ S=4215212
++ echo '  index.html：4215212 字节'
+  index.html：4215212 字节
++ '[' 4215212 -gt 100000 ']'
++ ok 'index.html 体积正常'
++ echo '  OK   index.html 体积正常'
+  OK   index.html 体积正常
++ echo ''
+
++ echo '=== 3. Info.plist 合法性 ==='
+=== 3. Info.plist 合法性 ===
++ plutil -lint ScribaMobile/Info.plist
+ScribaMobile/Info.plist: OK
++ ok 'plist 合法'
++ echo '  OK   plist 合法'
+  OK   plist 合法
++ echo ''
+
++ echo '=== 4. ATS 配置 ==='
+=== 4. ATS 配置 ===
++ plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw ScribaMobile/Info.plist
++ ok '没有 NSAllowsArbitraryLoads'
++ echo '  OK   没有 NSAllowsArbitraryLoads'
+  OK   没有 NSAllowsArbitraryLoads
+++ plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw ScribaMobile/Info.plist
++ LN=true
++ '[' true = true ']'
++ ok 'NSAllowsLocalNetworking = true'
++ echo '  OK   NSAllowsLocalNetworking = true'
+  OK   NSAllowsLocalNetworking = true
++ echo ''
+
++ echo '=== 5. 图标：带 alpha 就自动压平 ==='
+=== 5. 图标：带 alpha 就自动压平 ===
++ for f in '"$APP_DIR"/Assets.xcassets/AppIcon.appiconset/*.png'
++ '[' -f ScribaMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png ']'
+++ sips -g hasAlpha ScribaMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+++ awk '/hasAlpha/{print $2}'
++ A=no
++ '[' no = yes ']'
+++ basename ScribaMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png
++ ok 'icon-1024.png 无 alpha'
++ echo '  OK   icon-1024.png 无 alpha'
+  OK   icon-1024.png 无 alpha
++ echo ''
+
++ echo '=== 6. shared scheme ==='
+=== 6. shared scheme ===
++ '[' -f ScribaMobile.xcodeproj/xcshareddata/xcschemes/ScribaMobile.xcscheme ']'
++ ok 'ScribaMobile.xcscheme 存在'
++ echo '  OK   ScribaMobile.xcscheme 存在'
+  OK   ScribaMobile.xcscheme 存在
++ echo ''
+
++ '[' 0 -ne 0 ']'
++ echo '===== 校验全部通过 ====='
+===== 校验全部通过 =====
