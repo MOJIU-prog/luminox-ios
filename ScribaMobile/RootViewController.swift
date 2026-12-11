@@ -28,11 +28,9 @@ final class RootViewController: UIViewController {
     private var server: LocalHTTPServer?
     private var overlay: UIView?
 
-    /* 页面请求 <input type="file"> 时的回调。
-       WKWebView 把这件事交给 UIDelegate 的 runOpenPanel，
-       我们弹一个「照片图库 / 文件」选择菜单，选完再回调。
-       存在属性上是因为用户会在两个弹窗之间来回。 */
-    fileprivate var pendingOpenPanel: (([URL]?) -> Void)?
+    /* 页面点「从相册选图」时，用它记住这次上传的目的地：
+       "" = 图库；"char|角色id|avatar" = 换头像。*/
+    fileprivate var pendingPickContext = ""
 
     // MARK: - 生命周期
 
@@ -44,6 +42,9 @@ final class RootViewController: UIViewController {
     }
 
     deinit {
+        /* WKUserContentController 强引用它的 handler，不移除会循环引用，
+           这个页面就不会被回收（来回切页面时内存只增不减）。 */
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "pickImages")
         server?.stop()
     }
 
@@ -63,6 +64,10 @@ final class RootViewController: UIViewController {
 
         // ★ 关键：不要开启「阻止跨站跟踪」，否则对 API 的 fetch 可能被干预
         cfg.limitsNavigationsToAppBoundDomains = false
+
+        /* 相册多选的原生桥（iOS 15 起可用）。
+           runOpenPanelWithParameters 要 iOS 18.4 才公开，不能用它。 */
+        cfg.userContentController.add(self, name: "pickImages")
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.translatesAutoresizingMaskIntoConstraints = false
@@ -330,59 +335,37 @@ extension RootViewController: WKUIDelegate {
     }
 }
 
-// MARK: - 文件 / 图片选择（<input type="file">）
-
-/* 为什么必须自己实现 runOpenPanel
+// MARK: - 原生相册多选
+/* 为什么不用 runOpenPanel
    ———————————————————————————————————————————————————————————————
-   WKWebView 不实现这个代理方法时，iOS 会用系统默认的文件选择，结果有两个：
-     1. 只能打开「文件」App，碰不到照片图库；
-     2. multiple 属性没有任何一方去实现它 —— 所以「只能选一张」。
-   用户报的「图库一次只能上传一张」就是这个，必须在原生这一层解决，
-   前端把 multiple 设得再对也没用。
+   WKWebView 的 runOpenPanelWithParameters 在 iOS 上长期是私有能力，
+   到 iOS 18.4 才随 SDK 公开（WKOpenPanelParameters）。本 App 最低支持
+   iOS 15，写上去直接编译失败：
+     error: 'WKOpenPanelParameters' is only available in iOS 18.4 or newer
+   所以不走那条路，改成一条自己的桥：
+     · 页面点「从相册选图」→ postMessage("pickImages")
+     · 原生弹 PHPickerViewController，selectionLimit = 0（不限张数）
+     · 选完把图片压到最长边 2048 / JPEG 0.85，转 base64 回传页面
+     · 页面照原来的 /api/gallery 或 /api/char 接口逐张上传
+   好处：iOS 15 起全支持，多选真正可用，也不依赖任何未公开 API。
 
-   所以这里弹一个来源菜单：
-     · 照片图库 → PHPickerViewController（selectionLimit = 0 就是不限张数）
-     · 文件     → UIDocumentPickerViewController（.txt / .md 挂载用）
-   */
-extension RootViewController: PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+   注意：<input type="file"> 本身仍然保留（挂载 txt 要用），
+   这里只是给「选图片」多开一条更顺的路。
+   ----------------------------------------------------------------- */
+extension RootViewController: WKScriptMessageHandler, PHPickerViewControllerDelegate {
 
-    func webView(_ webView: WKWebView,
-                 runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping ([URL]?) -> Void) {
-        pendingOpenPanel = completionHandler
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == "pickImages" else { return }
+        var ctx = ""
+        if let b = message.body as? [String: Any], let c = b["ctx"] as? String { ctx = c }
+        /* 只留字母数字和竖线，后面要拼进 JS 字符串 */
+        pendingPickContext = ctx.filter { $0.isLetter || $0.isNumber || $0 == "|" }
 
-        let sheet = UIAlertController(title: "选择来源", message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "照片图库（可多选）", style: .default) { [weak self] _ in
-            self?.openPhotoPicker(multi: parameters.allowsMultipleSelection)
-        })
-        sheet.addAction(UIAlertAction(title: "文件（.txt / .md）", style: .default) { [weak self] _ in
-            self?.openFilePicker(multi: parameters.allowsMultipleSelection)
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { [weak self] _ in
-            self?.finishOpenPanel(nil)
-        })
-
-        /* iPad 上 actionSheet 没有锚点会直接崩，必须给 popover 位置 */
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = view
-            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 80, width: 1, height: 1)
-            pop.permittedArrowDirections = []
-        }
-        present(sheet, animated: true)
-    }
-
-    private func finishOpenPanel(_ urls: [URL]?) {
-        let cb = pendingOpenPanel
-        pendingOpenPanel = nil
-        cb?(urls)
-    }
-
-    private func openPhotoPicker(multi: Bool) {
         var cfg = PHPickerConfiguration(photoLibrary: .shared())
-        /* 0 = 不限张数。这是「一次只能传一张」的修法关键 */
-        cfg.selectionLimit = multi ? 0 : 1
+        cfg.selectionLimit = 0          /* 0 = 不限张数，这是「一次只能传一张」的修法 */
         cfg.filter = .images
+        cfg.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: cfg)
         picker.delegate = self
         present(picker, animated: true)
@@ -390,54 +373,56 @@ extension RootViewController: PHPickerViewControllerDelegate, UIDocumentPickerDe
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        if results.isEmpty { finishOpenPanel(nil); return }
+        let ctx = pendingPickContext
+        pendingPickContext = ""
+        if results.isEmpty { return }
 
-        /* 逐张导出成临时文件：WKWebView 要的是真实文件 URL。
-           loadFileRepresentation 给的 URL 在回调返回后就失效，
-           所以必须在回调里就复制走，不能把它存起来稍后用。 */
         let group = DispatchGroup()
-        var urls: [URL] = []
+        var items: [[String: Any]] = []
         let lock = NSLock()
 
         for r in results {
             let provider = r.itemProvider
-            guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { continue }
+            guard provider.canLoadObject(ofClass: UIImage.self) else { continue }
             group.enter()
-            provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { src, _ in
+            provider.loadObject(ofClass: UIImage.self) { obj, _ in
                 defer { group.leave() }
-                guard let src = src else { return }
-                let ext = src.pathExtension.isEmpty ? "jpg" : src.pathExtension
-                let dst = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("scriba_\(UUID().uuidString).\(ext)")
-                do {
-                    try FileManager.default.copyItem(at: src, to: dst)
-                    lock.lock(); urls.append(dst); lock.unlock()
-                } catch {
-                    /* 单张失败不要连坐整批 */
-                }
+                guard let img = obj as? UIImage else { return }
+                /* 压一下：原图 8MB 转 base64 后给 WebView 会明显卡 */
+                let small = img.scriba_resized(maxSide: 2048)
+                guard let data = small.jpegData(compressionQuality: 0.85) else { return }
+                let b64 = "data:image/jpeg;base64," + data.base64EncodedString()
+                lock.lock()
+                items.append(["dataUrl": b64, "name": "photo"])
+                lock.unlock()
             }
         }
 
-        group.notify(queue: .main) {
-            self.finishOpenPanel(urls.isEmpty ? nil : urls)
+        group.notify(queue: .main) { [weak self] in
+            guard let self = self, !items.isEmpty else { return }
+            guard let json = try? JSONSerialization.data(withJSONObject: items),
+                  let arr = String(data: json, encoding: .utf8) else { return }
+            let ctxSafe = ctx.isEmpty ? "other" : ctx
+            let js = "window.__nativePickedImages(\(arr), \"\(ctxSafe)\");"
+            self.webView.evaluateJavaScript(js) { _, err in
+                if let err = err { NSLog("nativePickedImages 注入失败: \(err)") }
+            }
         }
     }
+}
 
-    private func openFilePicker(multi: Bool) {
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: [.plainText, .text, .data],
-            asCopy: true
-        )
-        picker.allowsMultipleSelection = multi
-        picker.delegate = self
-        present(picker, animated: true)
-    }
-
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        finishOpenPanel(urls.isEmpty ? nil : urls)
-    }
-
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finishOpenPanel(nil)
+private extension UIImage {
+    /// 等比缩到最长边 maxSide；本来就小就原样返回
+    func scriba_resized(maxSide: CGFloat) -> UIImage {
+        let w = size.width, h = size.height
+        let m = max(w, h)
+        if m <= maxSide || m <= 0 { return self }
+        let k = maxSide / m
+        let nw = max(1, (w * k).rounded()), nh = max(1, (h * k).rounded())
+        let fmt = UIGraphicsImageRendererFormat.default()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: nw, height: nh), format: fmt).image { _ in
+            draw(in: CGRect(x: 0, y: 0, width: nw, height: nh))
+        }
     }
 }
