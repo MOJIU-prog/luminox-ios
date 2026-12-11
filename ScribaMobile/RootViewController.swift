@@ -377,9 +377,21 @@ extension RootViewController: WKScriptMessageHandler, PHPickerViewControllerDele
         pendingPickContext = ""
         if results.isEmpty { return }
 
+        /* ★ 关键：**一张一张** 回传给页面，不能拼成一个 JSON 数组一次性丢过去。
+           14 张 2048 的图转 base64 ≈ 25~30MB，拼成一个 JS 字符串交给
+           evaluateJavaScript，内存峰值是整个字符串再复制一份 ——
+           iOS 的 WebView 进程会被 jetsam 直接杀掉，表现就是「闪退」。
+           而且崩在这条注入里，页面根本没拿到图，所以「重开也没换上」。
+
+           现在：
+             · 先并发把图**压到 1600 并以 JPEG 0.8** 存成临时文件（不驻留内存）
+             · 再逐条 evaluateJavaScript，一条一张
+           这样峰值只跟单张图有关（约 300KB），与张数无关。 */
+        let ctxSafe = ctx.isEmpty ? "other" : ctx
         let group = DispatchGroup()
-        var items: [[String: Any]] = []
         let lock = NSLock()
+        var files: [String] = []      /* 存临时文件路径，不存 base64 */
+        let fm = FileManager.default
 
         for r in results {
             let provider = r.itemProvider
@@ -388,24 +400,53 @@ extension RootViewController: WKScriptMessageHandler, PHPickerViewControllerDele
             provider.loadObject(ofClass: UIImage.self) { obj, _ in
                 defer { group.leave() }
                 guard let img = obj as? UIImage else { return }
-                /* 压一下：原图 8MB 转 base64 后给 WebView 会明显卡 */
-                let small = img.scriba_resized(maxSide: 2048)
-                guard let data = small.jpegData(compressionQuality: 0.85) else { return }
-                let b64 = "data:image/jpeg;base64," + data.base64EncodedString()
-                lock.lock()
-                items.append(["dataUrl": b64, "name": "photo"])
-                lock.unlock()
+                let small = img.scriba_resized(maxSide: 1600)
+                guard let data = small.jpegData(compressionQuality: 0.80) else { return }
+                let dst = fm.temporaryDirectory
+                    .appendingPathComponent("scriba_\(UUID().uuidString).jpg")
+                do {
+                    try data.write(to: dst)
+                    lock.lock(); files.append(dst.path); lock.unlock()
+                } catch { /* 单张失败不连坐整批 */ }
             }
         }
 
         group.notify(queue: .main) { [weak self] in
-            guard let self = self, !items.isEmpty else { return }
-            guard let json = try? JSONSerialization.data(withJSONObject: items),
-                  let arr = String(data: json, encoding: .utf8) else { return }
-            let ctxSafe = ctx.isEmpty ? "other" : ctx
-            let js = "window.__nativePickedImages(\(arr), \"\(ctxSafe)\");"
-            self.webView.evaluateJavaScript(js) { _, err in
-                if let err = err { NSLog("nativePickedImages 注入失败: \(err)") }
+            guard let self = self, !files.isEmpty else { return }
+            self.pushNext(files, index: 0, ctx: ctxSafe)
+        }
+    }
+
+    /// 逐条注入。每条都等上一条执行完，保证任何时刻内存里只有一张图。
+    private func pushNext(_ files: [String], index: Int, ctx: String) {
+        if index >= files.count { return }
+        let path = files[index]
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            guard let data = FileManager.default.contents(atPath: path) else {
+                DispatchQueue.main.async { self.pushNext(files, index: index + 1, ctx: ctx) }
+                return
+            }
+            let b64 = "data:image/jpeg;base64," + data.base64EncodedString()
+            /* 单个元素数组：协议不变，依然是 __nativePickedImages(list, ctx)，
+               页面那边按顺序处理就行。 */
+            let payload: [[String: Any]] = [["dataUrl": b64, "name": "photo"]]
+            guard let json = try? JSONSerialization.data(withJSONObject: payload),
+                  let arr = String(data: json, encoding: .utf8) else {
+                DispatchQueue.main.async { self.pushNext(files, index: index + 1, ctx: ctx) }
+                return
+            }
+            DispatchQueue.main.async {
+                let js = "window.__nativePickedImages(\(arr), \"\(ctx)\");"
+                self.webView.evaluateJavaScript(js) { _, err in
+                    if let err = err { NSLog("nativePickedImages 注入失败: \(err)") }
+                    /* 把这一张的临时文件删掉，别在沙盒里攒 */
+                    try? FileManager.default.removeItem(atPath: path)
+                    /* 给页面和系统一点喘息时间，避免连续注入又把内存顶上去 */
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        self.pushNext(files, index: index + 1, ctx: ctx)
+                    }
+                }
             }
         }
     }
