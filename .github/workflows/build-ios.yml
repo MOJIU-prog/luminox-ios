@@ -114,14 +114,24 @@ jobs:
         run: |
           set -e
           APP="build/Scriba.xcarchive/Products/Applications/Scriba.app"
+          # 产物名带版本号。以前所有构建都叫 Scriba-unsigned.ipa，
+          # 手机上重复下载就变成 Scriba-unsigned(1)(1).ipa，
+          # 用户根本分不清哪份是新的 —— 装完还是旧版，来回折腾。
+          VER=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
+          BLD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
+          NAME="Scriba-${VER}-b${BLD}-unsigned.ipa"
+          echo "版本 ${VER} build ${BLD} → ${NAME}"
           rm -rf build/Payload
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
           cd build
-          zip -qry Scriba-unsigned.ipa Payload
+          rm -f Scriba-unsigned.ipa Scriba-unsigned.ipa.sha256
+          zip -qry "$NAME" Payload
           rm -rf Payload
-          ls -lh Scriba-unsigned.ipa
-          shasum -a 256 Scriba-unsigned.ipa | tee Scriba-unsigned.ipa.sha256
+          cp "$NAME" Scriba-unsigned.ipa
+          echo "$NAME" > IPANAME.txt
+          ls -lh "$NAME" Scriba-unsigned.ipa
+          shasum -a 256 "$NAME" | tee "$NAME.sha256"
 
       - name: 上传 Artifact
         if: always()
@@ -129,8 +139,10 @@ jobs:
         with:
           name: Scriba-unsigned-ipa
           path: |
-            build/Scriba-unsigned.ipa
+            build/*.ipa
+            build/*.sha256
             build/*.log
+            build/IPANAME.txt
           retention-days: 30
           if-no-files-found: warn
 
@@ -160,13 +172,19 @@ jobs:
           done
 
           if [ -f "$GW/build/Scriba-unsigned.ipa" ]; then
-            cp "$GW/build/Scriba-unsigned.ipa" .
-            shasum -a 256 Scriba-unsigned.ipa > Scriba-unsigned.ipa.sha256
+            # 带版本号的那份是主产物；无版本号的同名副本只为兼容旧脚本
+            cp "$GW"/build/Scriba-*.ipa .
+            for f in Scriba-*.ipa; do
+              shasum -a 256 "$f" > "$f.sha256"
+            done
+            NAMED=$(cat "$GW/build/IPANAME.txt" 2>/dev/null || echo "Scriba-unsigned.ipa")
             {
               echo "结果: 成功"
               echo "运行号: $GITHUB_RUN_NUMBER"
               echo "提交: $GITHUB_SHA"
-              echo "大小: $(wc -c < Scriba-unsigned.ipa) 字节"
+              echo "文件名: $NAMED"
+              echo "大小: $(wc -c < "$NAMED") 字节"
+              echo "构建时间: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             } > BUILD-STATUS.txt
           else
             {
@@ -178,7 +196,7 @@ jobs:
           fi
 
           git add -A
-          git add -f Scriba-unsigned.ipa 2>/dev/null || true
+          git add -f Scriba-*.ipa 2>/dev/null || true
           git -c user.name="ci-bot" -c user.email="ci@scriba.local" commit -m "run #$GITHUB_RUN_NUMBER" || echo "无变化"
           git push -f origin HEAD:dist
           echo "已推送到 dist"
