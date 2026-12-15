@@ -21,6 +21,7 @@ import UIKit
 import WebKit
 import PhotosUI
 import UniformTypeIdentifiers
+import Security
 
 final class RootViewController: UIViewController {
 
@@ -31,6 +32,8 @@ final class RootViewController: UIViewController {
     /* 页面点「从相册选图」时，用它记住这次上传的目的地：
        "" = 图库；"char|角色id|avatar" = 换头像。*/
     fileprivate var pendingPickContext = ""
+    /* 自动备份写入缓冲（分片 postMessage 拼起来再落盘） */
+    fileprivate var backupBuf = ""
 
     // MARK: - 生命周期
 
@@ -45,6 +48,7 @@ final class RootViewController: UIViewController {
         /* WKUserContentController 强引用它的 handler，不移除会循环引用，
            这个页面就不会被回收（来回切页面时内存只增不减）。 */
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "pickImages")
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "scribaStore")
         server?.stop()
     }
 
@@ -68,6 +72,17 @@ final class RootViewController: UIViewController {
         /* 相册多选的原生桥（iOS 15 起可用）。
            runOpenPanelWithParameters 要 iOS 18.4 才公开，不能用它。 */
         cfg.userContentController.add(self, name: "pickImages")
+
+        /* 跨重装保留的那两样东西：
+             · 模型配置（API Key / 接口 / 模型名）在 Keychain —— 删 App 也还在，
+               启动时作为 window.__SCRIBA_NATIVE_LLM 注进页面，页面没有 localStorage 就用它；
+             · 整本自动备份写到 Documents/scriba-backup.json（文件 App 可见）。 */
+        cfg.userContentController.add(self, name: "scribaStore")
+        if let llm = ScribaStore.keychainGet("lx.llm"), !llm.isEmpty {
+            let src = "try{window.__SCRIBA_NATIVE_LLM=\(ScribaStore.jsString(llm));}catch(e){}"
+            cfg.userContentController.addUserScript(WKUserScript(source: src,
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.translatesAutoresizingMaskIntoConstraints = false
@@ -356,6 +371,10 @@ extension RootViewController: WKScriptMessageHandler, PHPickerViewControllerDele
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
+        if message.name == "scribaStore" {
+            if let b = message.body as? [String: Any] { handleStore(b) }
+            return
+        }
         guard message.name == "pickImages" else { return }
         var ctx = ""
         if let b = message.body as? [String: Any], let c = b["ctx"] as? String { ctx = c }
@@ -464,6 +483,152 @@ private extension UIImage {
         fmt.scale = 1
         return UIGraphicsImageRenderer(size: CGSize(width: nw, height: nh), format: fmt).image { _ in
             draw(in: CGRect(x: 0, y: 0, width: nw, height: nh))
+        }
+    }
+}
+
+// MARK: - 跨重装保留（Keychain 配置 + Documents 自动备份 + 文件选择）
+
+/// 两样东西：
+///   · Keychain：模型配置（含 API Key）。iOS 在删掉 App 之后 Keychain 条目仍然保留，
+///     所以重装新版本不用再填一次 Key。
+///   · Documents/scriba-backup.json：整本书的自动备份。Info.plist 里开了
+///     UIFileSharingEnabled，所以「文件」App → 我的 iPhone → Scriba 能看到它。
+enum ScribaStore {
+    private static let service = "com.scriba.novel"
+
+    static func keychainSet(_ account: String, _ value: String) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(base as CFDictionary)
+        var add = base
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let st = SecItemAdd(add as CFDictionary, nil)
+        if st != errSecSuccess { NSLog("scriba keychain set 失败: \(st)") }
+    }
+
+    static func keychainGet(_ account: String) -> String? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var out: CFTypeRef?
+        let st = SecItemCopyMatching(q as CFDictionary, &out)
+        guard st == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    static func backupURL() -> URL {
+        let fm = FileManager.default
+        let dir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return dir.appendingPathComponent("scriba-backup.json")
+    }
+
+    /// 把任意字符串变成安全的 JS 字面量（页面里要用 evaluateJavaScript 传文本）
+    static func jsString(_ s: String) -> String {
+        var out = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case "\u{2028}": out += "\\u2028"
+            case "\u{2029}": out += "\\u2029"
+            default:
+                if u.value < 0x20 {
+                    out += String(format: "\\u%04x", u.value)
+                } else {
+                    out.unicodeScalars.append(u)
+                }
+            }
+        }
+        out += "\""
+        return out
+    }
+}
+
+extension RootViewController: UIDocumentPickerDelegate {
+
+    /// 页面 postMessage 过来的所有存储相关动作
+    func handleStore(_ body: [String: Any]) {
+        let act = body["act"] as? String ?? ""
+        switch act {
+        case "kset":
+            let k = body["key"] as? String ?? ""
+            let v = body["value"] as? String ?? ""
+            if !k.isEmpty { ScribaStore.keychainSet(k, v) }
+
+        case "backupStart":
+            backupBuf = ""
+
+        case "backupChunk":
+            if let d = body["data"] as? String { backupBuf += d }
+
+        case "backupEnd":
+            let url = ScribaStore.backupURL()
+            do {
+                try backupBuf.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                NSLog("scriba 备份写失败: \(error)")
+            }
+            backupBuf = ""
+
+        case "backupRead":
+            var txt = ""
+            if let t = try? String(contentsOf: ScribaStore.backupURL(), encoding: .utf8) { txt = t }
+            deliverText(txt, prefix: "__scribaBackup")
+
+        case "pickFile":
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: [UTType.json, UTType.plainText], asCopy: true)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            present(picker, animated: true)
+
+        default:
+            break
+        }
+    }
+
+    /// 把一大段文本分片交给页面（一次 20 万字符，避免 evaluateJavaScript 内存峰值）
+    func deliverText(_ text: String, prefix: String) {
+        var idx = 0
+        var start = text.startIndex
+        let chunk = 200_000
+        func next() {
+            if start >= text.endIndex {
+                webView.evaluateJavaScript("window.\(prefix)Done && window.\(prefix)Done();", completionHandler: nil)
+                return
+            }
+            let end = text.index(start, offsetBy: chunk, limitedBy: text.endIndex) ?? text.endIndex
+            let part = String(text[start..<end])
+            let js = "window.\(prefix)Chunk && window.\(prefix)Chunk(\(idx), \(ScribaStore.jsString(part)));"
+            webView.evaluateJavaScript(js) { _, _ in
+                start = end
+                idx += 1
+                DispatchQueue.main.async { next() }
+            }
+        }
+        next()
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let u = urls.first else { return }
+        let scoped = u.startAccessingSecurityScopedResource()
+        defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+        if let t = try? String(contentsOf: u, encoding: .utf8) {
+            deliverText(t, prefix: "__scribaFile")
+        } else {
+            toastLine("这个文件读不了")
         }
     }
 }
