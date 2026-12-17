@@ -105,16 +105,14 @@
     <key>UIBackgroundModes</key>
     <array/>
 
-    <!-- ★ ATS：给本地网络开例外。
-         NSAllowsLocalNetworking 只放开 .local / 非限定主机名，**不管数字 IP**。
-         「连电脑」要 fetch http://192.168.x.x:8790（数字 IP、明文），
-         实测会被 ATS 拦掉，所以这里再加 NSAllowsArbitraryLoads。
-         外部模型接口本来就是 HTTPS，不受影响。 -->
+    <!-- ★ ATS：只给本地网络开例外，外部接口依然强制 HTTPS。
+         不开 NSAllowsArbitraryLoads（CI 的 verify.sh 也会拦）。
+         「连电脑」走的是 http://192.168.x.x:8790 —— 数字 IP / .local 本来就不在
+         ATS 管辖范围里（Apple：ATS 不作用于 IP 地址、非限定主机名、.local），
+         所以这样写就够，不需要关掉 ATS。 -->
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
-        <true/>
-        <key>NSAllowsArbitraryLoads</key>
         <true/>
     </dict>
 
