@@ -1,0 +1,16 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -list -project ScribaMobile.xcodeproj
+
+Information about project "ScribaMobile":
+    Targets:
+        ScribaMobile
+
+    Build Configurations:
+        Debug
+        Release
+
+    If no build configuration is specified and -scheme is not passed then "Release" is used.
+
+    Schemes:
+        ScribaMobile
+
