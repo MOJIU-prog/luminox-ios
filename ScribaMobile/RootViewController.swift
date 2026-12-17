@@ -587,6 +587,10 @@ extension RootViewController: UIDocumentPickerDelegate {
             if let t = try? String(contentsOf: ScribaStore.backupURL(), encoding: .utf8) { txt = t }
             deliverText(txt, prefix: "__scribaBackup")
 
+        case "lanInfo":
+            /* 手机自己在 WiFi 上的地址 —— 页面拿它扫局域网找电脑（连电脑） */
+            deliverLan()
+
         case "pickFile":
             let picker = UIDocumentPickerViewController(
                 forOpeningContentTypes: [UTType.json, UTType.plainText], asCopy: true)
@@ -599,7 +603,52 @@ extension RootViewController: UIDocumentPickerDelegate {
         }
     }
 
-    /// 把一大段文本分片交给页面（一次 20 万字符，避免 evaluateJavaScript 内存峰值）
+    /// 当前 WiFi（en*）上的 IPv4 + 子网掩码，交给页面的 window.__SCRIBA_LAN。
+    /// 页面用它在同一个网段里扫 8790 端口找电脑（.local 在 WKWebView 里解析不了，
+    /// 而「连电脑」要的是同一个 WiFi 直连，所以只能拿到网段自己扫）。
+    func deliverLan() {
+        var ip = ""
+        var mask = ""
+        var found: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&found) == 0, let first = found {
+            var p: UnsafeMutablePointer<ifaddrs>? = first
+            while let cur = p {
+                let flags = cur.pointee.ifa_flags
+                let up = (flags & UInt32(IFF_UP)) != 0
+                let loop = (flags & UInt32(IFF_LOOPBACK)) != 0
+                if up && !loop, let addr = cur.pointee.ifa_addr,
+                   Int32(addr.pointee.sa_family) == AF_INET {
+                    let nm = String(cString: cur.pointee.ifa_name)
+                    if nm.hasPrefix("en") {
+                        ip = RootViewController.numHost(addr)
+                        if let m = cur.pointee.ifa_netmask {
+                            mask = RootViewController.numHost(m)
+                        }
+                        if !ip.isEmpty { break }
+                    }
+                }
+                p = cur.pointee.ifa_next
+            }
+            freeifaddrs(found)
+        }
+        let js = "window.__SCRIBA_LAN = {ip: " + ScribaStore.jsString(ip) +
+            ", mask: " + ScribaStore.jsString(mask) + "};" +
+            " window.__SCRIBA_LAN_DONE && window.__SCRIBA_LAN_DONE();"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// sockaddr → 「192.168.5.21」这样的点分字符串（只做数字地址，不做反解）
+    static func numHost(_ sa: UnsafePointer<sockaddr>) -> String {
+        var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let rc = getnameinfo(sa, socklen_t(sa.pointee.sa_len),
+                             &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST)
+        if rc != 0 { return "" }
+        return buf.withUnsafeBufferPointer { pt in
+            return pt.baseAddress == nil ? "" : String(cString: pt.baseAddress!)
+        }
+    }
+
+    /// 把一大段文本分片交给页面    /// 把一大段文本分片交给页面（一次 20 万字符，避免 evaluateJavaScript 内存峰值）
     func deliverText(_ text: String, prefix: String) {
         var idx = 0
         var start = text.startIndex

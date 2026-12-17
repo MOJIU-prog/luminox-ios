@@ -49,10 +49,10 @@
     <string>APPL</string>
 
     <key>CFBundleShortVersionString</key>
-    <string>1.5.3</string>
+    <string>1.5.4</string>
 
     <key>CFBundleVersion</key>
-    <string>14</string>
+    <string>15</string>
 
     <!-- App 图标：只写 CFBundleIconName，交给 actool 处理。
          不要手写 CFBundleIcons + "AppIcon60x60" 这种文件名 —— 目录里没有
@@ -105,12 +105,23 @@
     <key>UIBackgroundModes</key>
     <array/>
 
-    <!-- ★ ATS：只给本地网络开例外，外部接口依然强制 HTTPS -->
+    <!-- ★ ATS：给本地网络开例外。
+         NSAllowsLocalNetworking 只放开 .local / 非限定主机名，**不管数字 IP**。
+         「连电脑」要 fetch http://192.168.x.x:8790（数字 IP、明文），
+         实测会被 ATS 拦掉，所以这里再加 NSAllowsArbitraryLoads。
+         外部模型接口本来就是 HTTPS，不受影响。 -->
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
         <true/>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
     </dict>
+
+    <!-- 「连电脑」要扫同一个 WiFi 找电脑，iOS 14+ 会弹本地网络授权框，
+         没有这条描述就直接被拒（连不上、也不提示） -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Scriba 需要访问本地网络：同一个 WiFi 下把手机上的书发给电脑，方便排查问题。</string>
 
     <!-- 允许 App 打开外部链接（跳 Safari） -->
     <key>LSApplicationQueriesSchemes</key>
